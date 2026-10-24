@@ -271,6 +271,7 @@ fn main() {
     added_files += add_required_c_files(&mut cfg, LIBSWISSEPH_DIR, CORE_SWISSEPH_C_FILES);
 
     if is_wasm_target {
+        added_files += add_required_c_files(&mut cfg, ".", &["c_shims/no_jpl_compat.c"]);
         added_files += add_optional_c_files(&mut cfg, LIBSWISSEPH_DIR, WASM_ONLY_C_FILES);
     } else {
         added_files += add_required_c_files(&mut cfg, LIBSWISSEPH_DIR, NATIVE_ONLY_C_FILES);
