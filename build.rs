@@ -19,6 +19,20 @@ const NATIVE_ONLY_C_FILES: &[&str] = &["swejpl.c"];
 
 const WASM_ONLY_C_FILES: &[&str] = &["wasm_shims.c"];
 
+/// The C library functions `wasm_shims.c` stands in for on wasm. Each is
+/// renamed `swisseph_wasm_<name>` in every Swiss Ephemeris C file, so
+/// Swiss Ephemeris calls its own shims and the library exports no C library
+/// names: another library in the same wasm module may bring its own
+/// `malloc` or `strcmp` (tree-sitter's, for example), and Swiss
+/// Ephemeris's file functions read its in-memory files, which another
+/// library's must not replace. `isdigit` keeps its name: the WASI
+/// `ctype.h` defines it as a macro that refers to `isdigit` by name.
+const WASM_SHIM_FUNCTIONS: &[&str] = &[
+    "sprintf", "toupper", "tolower", "strcpy", "strcat", "strchr", "memchr", "strncmp", "strstr",
+    "strcmp", "strncpy", "strrchr", "strpbrk", "atoi", "atol", "atof", "getenv", "rewind", "fopen",
+    "fclose", "fgets", "fread", "fseek", "ftell", "malloc", "free", "strdup",
+];
+
 const VFS_C_FILES: &[&str] = &["vfs/swevfs.c"];
 
 const VFS_STDIO_C_FILES: &[&str] = &["vfs/swevfs_stdio.c"];
@@ -194,6 +208,12 @@ fn configure_wasm_threaded_c_flags(build: &mut cc::Build) {
     }
 }
 
+fn configure_wasm_private_shims(build: &mut cc::Build) {
+    for name in WASM_SHIM_FUNCTIONS {
+        build.define(name, format!("swisseph_wasm_{name}").as_str());
+    }
+}
+
 fn configure_wasm_no_jpl(build: &mut cc::Build) {
     build.define("NO_JPL", None);
     build.define("SE_NO_JPL", None);
@@ -264,6 +284,7 @@ fn main() {
     if is_wasm_target {
         configure_wasm_no_jpl(&mut cfg);
         configure_wasm_threaded_c_flags(&mut cfg);
+        configure_wasm_private_shims(&mut cfg);
     }
 
     let mut added_files = 0usize;
