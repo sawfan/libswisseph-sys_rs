@@ -51,6 +51,43 @@ fn wasi_sysroot() -> Option<String> {
     })
 }
 
+/// A wasi-sdk installed where it usually is, for a build with neither
+/// `WASI_SYSROOT` nor `WASI_SDK_PATH` set (a Trunk build's own Rust step
+/// runs in Trunk's environment, which a pre-build hook cannot change):
+/// wasi-sdk's default `/opt/wasi-sdk`, then the newest
+/// `$HOME/.local/opt/wasi-sdk*`. `SWISSEPH_WASI_SEARCH=0` turns this off,
+/// for a check that a build needs no C sysroot.
+fn installed_wasi_sysroot() -> Option<String> {
+    if env::var("SWISSEPH_WASI_SEARCH").is_ok_and(|value| value == "0") {
+        return None;
+    }
+    let mut sdks = vec![std::path::PathBuf::from("/opt/wasi-sdk")];
+    if let Some(home) = env::var_os("HOME") {
+        let opt = Path::new(&home).join(".local/opt");
+        let mut found: Vec<(Vec<u32>, std::path::PathBuf)> = std::fs::read_dir(&opt)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let version = name.strip_prefix("wasi-sdk")?;
+                // `wasi-sdk-32.0-x86_64-linux`: compared by its numbers.
+                let numbers = version
+                    .split(|c: char| !c.is_ascii_digit())
+                    .filter_map(|part| part.parse().ok())
+                    .collect();
+                Some((numbers, entry.path()))
+            })
+            .collect();
+        found.sort();
+        sdks.extend(found.into_iter().rev().map(|(_, path)| path));
+    }
+    sdks.into_iter()
+        .map(|sdk| sdk.join("share/wasi-sysroot"))
+        .find(|sysroot| sysroot.join("include").is_dir())
+        .map(|sysroot| sysroot.display().to_string())
+}
+
 fn detect_wasi_sysroot_from_compiler(compiler: &Path, clang_target: &str) -> Option<String> {
     let try_run = |args: &[&str]| -> Option<String> {
         let out = Command::new(compiler).args(args).output().ok()?;
@@ -82,6 +119,7 @@ fn print_rerun_directives() {
 
     println!("cargo:rerun-if-env-changed=WASI_SYSROOT");
     println!("cargo:rerun-if-env-changed=WASI_SDK_PATH");
+    println!("cargo:rerun-if-env-changed=SWISSEPH_WASI_SEARCH");
     println!("cargo:rerun-if-env-changed=CC_FORCE_DISABLE");
     println!("cargo:rerun-if-env-changed=CC_ENABLE_DEBUG_OUTPUT");
 
@@ -161,8 +199,9 @@ fn configure_wasm_c_build(build: &mut cc::Build, sysroot: Option<&str>) {
     let Some(sysroot) = sysroot else {
         panic!(
             "Building Swiss Ephemeris C code for wasm requires a C sysroot. \
-             Set WASI_SYSROOT directly, or set WASI_SDK_PATH so build.rs can use \
-             $WASI_SDK_PATH/share/wasi-sysroot."
+             Install wasi-sdk (https://github.com/WebAssembly/wasi-sdk/releases) in \
+             /opt/wasi-sdk or $HOME/.local/opt, or set WASI_SYSROOT directly, or set \
+             WASI_SDK_PATH so build.rs can use $WASI_SDK_PATH/share/wasi-sysroot."
         );
     };
 
@@ -316,10 +355,12 @@ fn main() {
     // WASI SDK sysroot as the C header/sysroot provider without changing the
     // Rust target to WASI.
     if is_wasm_target {
-        let resolved_wasm_c_sysroot = wasi_sysroot().or_else(|| {
-            let compiler = cc::Build::new().target(&target).get_compiler();
-            detect_wasi_sysroot_from_compiler(compiler.path(), &target)
-        });
+        let resolved_wasm_c_sysroot = wasi_sysroot()
+            .or_else(|| {
+                let compiler = cc::Build::new().target(&target).get_compiler();
+                detect_wasi_sysroot_from_compiler(compiler.path(), &target)
+            })
+            .or_else(installed_wasi_sysroot);
 
         configure_wasm_c_build(&mut cfg, resolved_wasm_c_sysroot.as_deref());
     }
